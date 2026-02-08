@@ -39,6 +39,7 @@ eval_iters = 200
 eval_only = False # if True, script exits right after the first eval
 always_save_checkpoint = True # if True, always save a checkpoint after each eval
 init_from = 'scratch' # 'scratch' or 'resume' or 'gpt2*'
+early_stopping_iters = 0 # stop training if val loss doesn't improve for this many eval cycles; 0 = off
 # wandb logging
 wandb_log = False # disabled by default
 wandb_project = 'owt'
@@ -133,6 +134,7 @@ def get_batch(split):
 # init these up here, can override if init_from='resume' (i.e. from a checkpoint)
 iter_num = 0
 best_val_loss = 1e9
+early_stopping_counter = 0
 
 # attempt to derive vocab_size from the dataset
 meta_path = os.path.join(data_dir, 'meta.pkl')
@@ -271,8 +273,12 @@ while True:
                 "lr": lr,
                 "mfu": running_mfu*100, # convert to percentage
             })
-        if losses['val'] < best_val_loss or always_save_checkpoint:
+        if losses['val'] < best_val_loss:
             best_val_loss = losses['val']
+            early_stopping_counter = 0
+        else:
+            early_stopping_counter += 1
+        if losses['val'] <= best_val_loss or always_save_checkpoint:
             if iter_num > 0:
                 checkpoint = {
                     'model': raw_model.state_dict(),
@@ -284,6 +290,9 @@ while True:
                 }
                 print(f"saving checkpoint to {out_dir}")
                 torch.save(checkpoint, os.path.join(out_dir, 'ckpt.pt'))
+        if early_stopping_iters > 0 and early_stopping_counter >= early_stopping_iters:
+            print(f"Early stopping at iter {iter_num}: val loss has not improved for {early_stopping_iters} evals")
+            break
     if iter_num == 0 and eval_only:
         break
 
