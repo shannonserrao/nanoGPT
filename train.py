@@ -66,6 +66,8 @@ decay_lr = True # whether to decay the learning rate
 warmup_iters = 2000 # how many steps to warm up for
 lr_decay_iters = 600000 # should be ~= max_iters per Chinchilla
 min_lr = 6e-5 # minimum learning rate, should be ~= learning_rate/10 per Chinchilla
+# early stopping
+early_stopping_iters = 0 # stop early if validation loss doesn't improve for this many evals (0 = disabled)
 # DDP settings
 backend = 'nccl' # 'nccl', 'gloo', etc.
 # system
@@ -133,6 +135,7 @@ def get_batch(split):
 # init these up here, can override if init_from='resume' (i.e. from a checkpoint)
 iter_num = 0
 best_val_loss = 1e9
+iters_without_improvement = 0  # counter for early stopping
 
 # attempt to derive vocab_size from the dataset
 meta_path = os.path.join(data_dir, 'meta.pkl')
@@ -272,7 +275,9 @@ while True:
                 "mfu": running_mfu*100, # convert to percentage
             })
         if losses['val'] < best_val_loss or always_save_checkpoint:
-            best_val_loss = losses['val']
+            if losses['val'] < best_val_loss:
+                best_val_loss = losses['val']
+                iters_without_improvement = 0  # reset counter on improvement
             if iter_num > 0:
                 checkpoint = {
                     'model': raw_model.state_dict(),
@@ -284,6 +289,11 @@ while True:
                 }
                 print(f"saving checkpoint to {out_dir}")
                 torch.save(checkpoint, os.path.join(out_dir, 'ckpt.pt'))
+        else:
+            iters_without_improvement += 1  # increment if no improvement
+            if early_stopping_iters > 0 and iters_without_improvement >= early_stopping_iters:
+                print(f"Early stopping triggered: no improvement in validation loss for {iters_without_improvement} evaluations")
+                break
     if iter_num == 0 and eval_only:
         break
 
